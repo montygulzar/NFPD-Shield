@@ -863,6 +863,7 @@ async def quarantine_attacker(
     Creates the Quarantined role, wires it into the guild settings, and lets the
     pipeline catch the attacker. Returns the Quarantined role.
     """
+    from shield.constants import ActionKey, EventSource
     from shield.db.repositories import UnitOfWork
     from shield.events.normalize import NormalizedEvent
 
@@ -885,8 +886,8 @@ async def quarantine_attacker(
     await harness.pipeline.handle(
         NormalizedEvent(
             guild_id=guild.id,
-            action_key=__import__("shield.constants", fromlist=["ActionKey"]).ActionKey.CHANNEL_DELETE,
-            source=__import__("shield.constants", fromlist=["EventSource"]).EventSource.GATEWAY,
+            action_key=ActionKey.CHANNEL_DELETE,
+            source=EventSource.GATEWAY,
             occurred_at=datetime.now(tz=timezone.utc),
             target_type="channel",
             target_id=target_id,

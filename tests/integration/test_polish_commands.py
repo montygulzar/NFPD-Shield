@@ -59,7 +59,7 @@ async def test_test_runs_checks_and_posts_a_sample_alert(harness, shield_config)
     await type(cog).test.callback(cog, inter, None)
     assert inter.response.deferred
     assert "Test alert" in guild.get_channel(guild.id + LOG).sent_full[0]["embed"].author.name
-    assert "Sample alert" in inter.text() or "alert" in inter.text().lower()
+    assert "posted a test alert" in inter.text()
 
 
 async def test_test_changes_nothing_and_writes_no_incident(harness, shield_config):  # noqa: ANN001
@@ -225,7 +225,7 @@ async def test_only_the_person_who_asked_can_press_confirm(harness, shield_confi
     intruder = FakeInteraction(bot, guild, guild.members[ATTACKER])
     view = ui.ConfirmView(OWNER_A)
     assert not await view.interaction_check(intruder)
-    assert "isn't for you" in intruder.text().lower() or intruder.replies
+    assert "Only the person who ran this command" in intruder.text()
     assert await view.interaction_check(inter)
 
 

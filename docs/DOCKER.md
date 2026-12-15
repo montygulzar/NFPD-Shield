@@ -289,7 +289,7 @@ detector. Two options:
 
 ```
 # Exempt it (simple, but see the cost below)
-/shield trust role:@NFPD-Mod-Bot      # or user: for a bot account
+/shield trust user:@NFPD-Mod-Bot
 
 # Or leave it un-trusted and run restores with /shield off first, then /shield on
 ```
