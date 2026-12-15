@@ -94,8 +94,9 @@ async def test_t1_compromised_admin_channel_nuke_is_contained(harness, cogs):  #
 
     attacker = guild.members[ATTACKER]
     assert attacker.removed_roles, "the attacker's Admin role must be removed"
-    assert "Admin" not in {r.name for r in attacker.roles}
-    assert "Blue" in {r.name for r in attacker.roles}, "safe roles are preserved"
+    remaining = {r.name for r in attacker.roles}
+    assert "Admin" not in remaining and "Blue" not in remaining, "all roles pulled"
+    assert remaining == {"@everyone"}, "quarantine leaves only @everyone"
 
     rows = await incidents_for(harness.db, guild.id)
     assert len(rows) == 1, "the cooldown collapses the burst into one incident"
@@ -612,8 +613,8 @@ async def test_t9_attacker_above_the_bot_is_not_falsely_contained(harness, cogs)
     rows = await incidents_for(harness.db, guild.id)
     assert rows and rows[0].severity.value == "critical"
     assert "reach" in rows[0].reason or "above Shield" in rows[0].reason
-    posted = str(guild.get_channel(guild.id + 101).sent[0].title)
-    assert "CONTAINMENT FAILED" in posted
+    posted = str(guild.get_channel(guild.id + 101).sent[0])
+    assert "couldn't stop" in posted.lower()
 
 
 async def test_t9_owner_nuke_alerts_without_sanction(harness, cogs):  # noqa: ANN001
@@ -631,8 +632,8 @@ async def test_t9_owner_nuke_alerts_without_sanction(harness, cogs):  # noqa: AN
     )
     await cogs["admin"].on_guild_channel_delete(target)
     assert guild.members[OWNER_A].removed_roles == []
-    posted = str(guild.get_channel(guild.id + 101).sent[0].title)
-    assert "OWNER ACTION" in posted
+    posted = str(guild.get_channel(guild.id + 101).sent[0])
+    assert "owner" in posted.lower()
 
 
 # ---------------------------------------------------------------------

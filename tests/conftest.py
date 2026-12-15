@@ -93,9 +93,11 @@ class FakeMember:
     )
     #: Recorded calls, asserted by tests.
     removed_roles: list[list[int]] = field(default_factory=list)
+    added_roles: list[list[int]] = field(default_factory=list)
     timeouts: list[tuple[datetime, str]] = field(default_factory=list)
     dms: list[str] = field(default_factory=list)
     fail_remove_roles: Exception | None = None
+    fail_add_roles: Exception | None = None
     fail_timeout: Exception | None = None
 
     def __str__(self) -> str:
@@ -120,6 +122,15 @@ class FakeMember:
         ids = [r.id for r in roles]
         self.removed_roles.append(ids)
         self.roles = [r for r in self.roles if r.id not in set(ids)]
+
+    async def add_roles(self, *roles: FakeRole, reason: str | None = None) -> None:
+        if self.fail_add_roles is not None:
+            raise self.fail_add_roles
+        have = {r.id for r in self.roles}
+        for role in roles:
+            if role.id not in have:
+                self.roles.append(role)
+        self.added_roles.append([r.id for r in roles])
 
     async def timeout(self, until: datetime, reason: str | None = None) -> None:
         if self.fail_timeout is not None:
@@ -693,6 +704,7 @@ class FakeInteraction:
         self.guild = guild
         self.guild_id = guild.id if guild is not None else None
         self.user = user
+        self.channel = None  # a /setup without an explicit log channel reads this
         self.response = FakeResponseProxy()
         self.sent: list[dict] = []
         self.followup = FakeFollowup(self.sent)
@@ -710,8 +722,8 @@ class FakeInteraction:
             if embed is not None:
                 parts.append(str(getattr(embed, "title", "")))
                 parts.append(str(getattr(embed, "description", "")))
-                for field in getattr(embed, "fields", []) or []:
-                    parts.append(f"{field.name}: {field.value}")
+                for fld in getattr(embed, "fields", []) or []:
+                    parts.append(f"{fld.name}: {fld.value}")
         return "\n".join(parts)
 
 

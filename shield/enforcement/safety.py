@@ -96,6 +96,7 @@ def plan_role_strip(
     guild_owner_id: int | None,
     bot_user_id: int | None,
     guild_id: int | None = None,
+    dangerous_only: bool = True,
 ) -> StripPlan:
     """Compute the minimal, hierarchy-safe set of roles to remove.
 
@@ -128,7 +129,7 @@ def plan_role_strip(
         if role.is_default or (guild_id is not None and role.id == guild_id):
             preserved.append(role)
             continue
-        if not role.is_dangerous:
+        if dangerous_only and not role.is_dangerous:
             preserved.append(role)
             continue
         if role.managed:

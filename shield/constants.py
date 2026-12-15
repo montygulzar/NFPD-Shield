@@ -81,6 +81,9 @@ class ResponseAction(str, enum.Enum):
     DELETE_MESSAGES = "delete_messages"
     LOCKDOWN = "lockdown"
     RAID_MODE = "raid_mode"
+    #: Pull every removable role and drop the actor in the quarantine role.
+    #: The simple, Wick-style anti-nuke sanction.
+    QUARANTINE = "quarantine"
 
 
 class Confidence(str, enum.Enum):

@@ -264,7 +264,7 @@ rate window, blames the bot for a rogue moderator's mass ban, and cannot contain
 anything (a bot's integration role is not removable). Link them once per guild:
 
 ```
-/shield whitelist add user:@NFPD-Mod-Bot scope:moderation_proxy reason:"mod bot"
+/shield modbot @NFPD-Mod-Bot
 ```
 
 Shield then reads the moderator from the audit reason the mod bot already

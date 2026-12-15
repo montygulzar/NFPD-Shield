@@ -141,6 +141,7 @@ class ResponseExecutor:
         handlers = {
             ResponseAction.ALERT_ONLY: self._alert_only,
             ResponseAction.STRIP_DANGEROUS_ROLES: self._strip_roles,
+            ResponseAction.QUARANTINE: self._quarantine,
             ResponseAction.TIMEOUT: self._timeout_member,
             ResponseAction.DELETE_MESSAGES: self._delete_messages,
             ResponseAction.LOCKDOWN: self._lockdown,
@@ -335,6 +336,131 @@ class ResponseExecutor:
             recommend_lockdown=plan.residual_risk,
             summary=plan.reason,
         )
+
+    async def _quarantine(self, **kw: Any) -> ExecutionReport:
+        """Pull every removable role and drop the actor in the quarantine role.
+
+        The simple, Wick-style sanction: it strips the actor's power (every role
+        below Shield that is not managed) and holds them for review. The same
+        hierarchy and owner guards apply as role stripping - the owner, the bot,
+        @everyone and roles above Shield are never touched. ``before`` records
+        the removed roles so ``/shield release`` can restore them.
+        """
+        guild = kw["guild"]
+        event: NormalizedEvent = kw["event"]
+        incident_id = kw["incident_id"]
+
+        member = await self._resolve_member(guild, event.actor_id)
+        if member is None:
+            step = Step(
+                "quarantine",
+                EnforcementStatus.SKIPPED,
+                "actor is no longer a member of the guild",
+                target_id=event.actor_id,
+            )
+            await self._record_step(guild.id, incident_id, step, event)
+            return ExecutionReport(EnforcementStatus.SKIPPED, [step], summary=step.detail)
+
+        me = getattr(guild, "me", None)
+        bot_perms = permissions_set(getattr(me, "guild_permissions", None))
+        if "administrator" not in bot_perms and "manage_roles" not in bot_perms:
+            step = Step(
+                "quarantine",
+                EnforcementStatus.SKIPPED,
+                "Shield lacks Manage Roles; cannot quarantine",
+                target_id=member.id,
+            )
+            await self._record_step(guild.id, incident_id, step, event)
+            return ExecutionReport(
+                EnforcementStatus.SKIPPED, [step], residual_risk=True, recommend_lockdown=True,
+                summary=step.detail,
+            )
+
+        plan = plan_role_strip(
+            actor=role_views_from_member(member, guild.id),
+            bot_top_position=int(getattr(getattr(me, "top_role", None), "position", 0) or 0),
+            guild_owner_id=getattr(guild, "owner_id", None),
+            bot_user_id=getattr(me, "id", None),
+            guild_id=guild.id,
+            dangerous_only=False,
+        )
+
+        key = f"{guild.id}:{incident_id}:quarantine:{member.id}"
+        claimed, record_id = await self._claim(
+            guild.id, incident_id, key, "quarantine", target_id=member.id,
+            before_state={"removed_role_ids": list(plan.removable_ids)},
+        )
+        if not claimed:
+            step = Step(
+                "quarantine", EnforcementStatus.SKIPPED,
+                "already quarantined for this incident (idempotency guard)", target_id=member.id,
+            )
+            return ExecutionReport(EnforcementStatus.SKIPPED, [step], summary=step.detail)
+
+        quarantine_role = await self._quarantine_role(guild)
+        role_objects = [
+            r for r in getattr(member, "roles", ()) if int(r.id) in set(plan.removable_ids)
+        ]
+        reason = f"NFPD Shield quarantine: {event.action_key.value} ({event.correlation_id})"[:400]
+        self.selfguard.register(guild.id, "member_role_update", int(member.id))
+        try:
+            if role_objects:
+                await call_with_retry(
+                    lambda: member.remove_roles(*role_objects, reason=reason),
+                    description="strip roles for quarantine",
+                )
+            if quarantine_role is not None:
+                await call_with_retry(
+                    lambda: member.add_roles(quarantine_role, reason=reason),
+                    description="add quarantine role",
+                )
+        except Exception as exc:  # noqa: BLE001
+            await self._finish(
+                record_id, guild.id, EnforcementStatus.FAILED, error=f"{type(exc).__name__}: {exc}"
+            )
+            step = Step(
+                "quarantine", EnforcementStatus.FAILED, "Discord rejected the quarantine",
+                target_id=member.id, error=f"{type(exc).__name__}: {exc}",
+            )
+            return ExecutionReport(
+                EnforcementStatus.FAILED, [step], residual_risk=True, recommend_lockdown=True,
+                summary=step.detail,
+            )
+
+        quarantined = quarantine_role is not None
+        detail = (
+            f"stripped {len(role_objects)} role(s)"
+            + (" and applied the quarantine role" if quarantined else " (no quarantine role set)")
+            + (f"; {len(plan.blocked)} role(s) out of reach" if plan.residual_risk else "")
+        )
+        status = EnforcementStatus.PARTIAL if plan.residual_risk else EnforcementStatus.SUCCEEDED
+        after = {
+            "removed": [{"id": r.id, "name": r.name} for r in plan.removable],
+            "quarantine_role": int(getattr(quarantine_role, "id", 0)) or None,
+            "blocked": plan.as_dict()["blocked"],
+        }
+        await self._finish(record_id, guild.id, status, after_state=after, detail=detail)
+        step = Step("quarantine", status, detail, target_id=member.id, before=plan.as_dict(), after=after)
+        return ExecutionReport(
+            status=status, steps=[step], residual_risk=plan.residual_risk,
+            recommend_lockdown=plan.residual_risk, summary=detail,
+        )
+
+    async def _quarantine_role(self, guild):  # noqa: ANN001, ANN202
+        """The configured quarantine role, if it exists and Shield can assign it."""
+        try:
+            async with self.db.begin() as session:
+                settings = await UnitOfWork(session).guilds.get(guild.id)
+                role_id = getattr(settings, "quarantine_role_id", None)
+        except Exception:  # noqa: BLE001
+            return None
+        if not role_id or not hasattr(guild, "get_role"):
+            return None
+        role = guild.get_role(int(role_id))
+        bot_top = int(getattr(getattr(getattr(guild, "me", None), "top_role", None), "position", 0) or 0)
+        if role is None or int(getattr(role, "position", 0)) >= bot_top:
+            return None
+        return role
 
     async def _timeout_member(self, **kw: Any) -> ExecutionReport:
         guild = kw["guild"]

@@ -845,6 +845,25 @@ class EnforcementRepository:
             .values(**values)
         )
 
+    async def latest_quarantine_for_target(
+        self, guild_id: int, target_id: int
+    ) -> EnforcementRecord | None:
+        """The most recent successful quarantine of a member, for /shield release."""
+        result = await self.session.execute(
+            sa.select(EnforcementRecord)
+            .where(
+                EnforcementRecord.guild_id == guild_id,
+                EnforcementRecord.target_id == target_id,
+                EnforcementRecord.action_type == "quarantine",
+                EnforcementRecord.status.in_(
+                    [EnforcementStatus.SUCCEEDED, EnforcementStatus.PARTIAL]
+                ),
+            )
+            .order_by(EnforcementRecord.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def list_for_incident(
         self, guild_id: int, incident_id: int
     ) -> Sequence[EnforcementRecord]:

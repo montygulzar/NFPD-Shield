@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 
 import discord
 import pytest
-from discord import app_commands
 
 from shield.audit.proxy import parse_moderator_id
 from shield.constants import ActionKey, Confidence, EventSource, TrustScope
@@ -246,23 +245,42 @@ async def test_kicks_through_the_bot_resolve_to_the_moderator(harness):  # noqa:
 
 
 # -- command -----------------------------------------------------------------
-async def test_the_scope_can_only_be_given_to_a_bot(harness, shield_config):  # noqa: ANN001
-    from shield.commands.core import ShieldCommands
+async def test_modbot_command_sets_the_proxy_and_rejects_humans(harness, shield_config):  # noqa: ANN001
+    from shield.commands.simple import SimpleShield
 
     bot = CommandBot(shield_config, harness.db, harness)
-    cog = ShieldCommands(bot)
+    cog = SimpleShield(bot)
     guild = harness.register_guild(build_guild())
     mod_bot = FakeMember(id=MOD_BOT, name="NFPD Mod", bot=True, guild=guild)
     guild.members[MOD_BOT] = mod_bot
-    group = cog.whitelist
-    proxy = app_commands.Choice(name="moderation proxy", value="moderation_proxy")
 
     human = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(group).add.callback(group, human, guild.members[MOD], None, proxy, None, None, None)
-    assert "only be given to a **bot user**" in human.text()
+    await type(cog).modbot.callback(cog, human, guild.members[MOD])
+    assert "not a bot" in human.text()
 
     ok = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(group).add.callback(group, ok, mod_bot, None, proxy, None, "our mod bot", None)
-    text = ok.text()
-    assert "Allowlisted" in text and "that moderator" in text.replace("**", "")
-    assert "Grants no detection exemption" in text
+    await type(cog).modbot.callback(cog, ok, mod_bot)
+    assert "Now reading moderators" in ok.text()
+    async with harness.db.begin() as session:
+        settings = await UnitOfWork(session).guilds.get(guild.id)
+    assert settings.mod_bot_id == MOD_BOT
+
+
+async def test_configured_mod_bot_resolves_moderator_without_a_whitelist(harness):  # noqa: ANN001
+    """The zero-config path: setting mod_bot_id alone makes Shield read the logs."""
+    guild = harness.register_guild(build_guild())
+    await enable_guild(harness.db, guild, log_channel_id=guild.id + 101)
+    bot_member = FakeMember(id=MOD_BOT, name="NFPD Mod", bot=True, guild=guild)
+    guild.members[MOD_BOT] = bot_member
+    guild.members[MOD].roles.append(next(r for r in guild.roles if r.name == "Admin"))
+    async with harness.db.begin() as session:
+        await UnitOfWork(session).guilds.update(guild.id, mod_bot_id=MOD_BOT)
+    harness.pipeline.state_cache.invalidate(guild.id)
+
+    first = await harness.pipeline.handle(ban_via_bot(guild, 70, VICTIM, MOD), guild)
+    second = await harness.pipeline.handle(ban_via_bot(guild, 71, VICTIM + 1, MOD), guild)
+    assert first.code == "below_threshold" and second.code == "enforce"
+    async with harness.db.begin() as session:
+        incident = (await UnitOfWork(session).incidents.list_recent(guild.id, limit=1))[0]
+    assert incident.actor_id == MOD
+    assert guild.members[MOD].removed_roles

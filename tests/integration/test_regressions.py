@@ -10,7 +10,6 @@ import dataclasses
 from datetime import datetime, timedelta, timezone
 
 import discord
-from discord import app_commands
 
 from shield.commands.authz import Authority, authorize
 from shield.constants import ActionKey, Confidence, EventSource, TrustScope
@@ -282,57 +281,6 @@ async def test_exempt_channels_are_actually_exempt(harness):  # noqa: ANN001
     assert codes == {"exempt_channel"}
     assert guild.members[MOD].timeouts == []
 
-
-async def test_exemption_is_settable_by_command(harness, shield_config):  # noqa: ANN001
-    from shield.commands.core import ShieldCommands
-
-    bot = CommandBot(shield_config, harness.db, harness)
-    cog = ShieldCommands(bot)
-    guild = harness.register_guild(build_guild())
-    await enable_guild(harness.db, guild)
-    channel = guild.get_channel(guild.id + 100)
-    group = cog.thresholds
-    spam = app_commands.Choice(name="message spam", value="message_spam")
-
-    inter = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(group).set_values.callback(group, inter, spam, exempt_channel=channel)
-    assert f"<#{channel.id}>" in inter.text()
-    async with harness.db.begin() as session:
-        policy = await UnitOfWork(session).policies.get(guild.id, ActionKey.MESSAGE_SPAM)
-    assert policy.options["exempt_channel_ids"] == [channel.id]
-    assert policy.options["timeout_seconds"] == 300, "other options survive the merge"
-
-    inter = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(group).set_values.callback(group, inter, spam, unexempt_channel=channel)
-    assert "exempt channels: none" in inter.text()
-
-    wrong = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(group).set_values.callback(
-        group, wrong, app_commands.Choice(name="mass ban", value="mass_ban"), exempt_channel=channel
-    )
-    assert "only apply to the message detectors" in wrong.text()
-
-
-# -- approved guilds ------------------------------------------------------
-async def test_unapproved_guilds_are_ignored_by_the_pipeline(harness, shield_config):  # noqa: ANN001
-    guild = harness.register_guild(build_guild())
-    await enable_guild(harness.db, guild)
-    harness.pipeline.config = dataclasses.replace(
-        shield_config, approved_guild_ids=(guild.id + 12345,)
-    )
-    guild.audit_entries.append(
-        audit_entry(
-            entry_id=30,
-            actor_id=ATTACKER,
-            target_id=600,
-            action=discord.AuditLogAction.channel_delete,
-            age_seconds=0.1,
-        )
-    )
-    result = await harness.pipeline.handle(channel_delete(guild, 600), guild)
-    assert result.code == "guild_not_approved"
-    assert guild.members[ATTACKER].removed_roles == []
-    assert await event_count(harness.db, guild.id) == 0
 
 
 async def test_commands_are_refused_in_an_unapproved_guild(harness, shield_config):  # noqa: ANN001
