@@ -448,7 +448,8 @@ class EventPipeline:
         bot_id = event.actor_id
         if bot_id is None or event.actor_confidence is not Confidence.CONFIRMED:
             return False
-        if bot_id not in proxy_bot_ids(state.trust_entries):
+        configured = getattr(state.guild, "mod_bot_id", None)
+        if bot_id != configured and bot_id not in proxy_bot_ids(state.trust_entries):
             return False
         member = guild.get_member(int(bot_id)) if hasattr(guild, "get_member") else None
         if member is not None and not getattr(member, "bot", False):

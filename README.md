@@ -55,10 +55,10 @@ instead of guessing.
 | `guild_settings_change` | 1 event | `on_guild_update` diff + audit | **alert only** |
 | `vanity_url_change` | 1 event | `on_guild_update` diff + audit | **alert only** |
 
-Every threshold is per guild and changeable with `/shield thresholds set`.
-A threshold of 1 fires on a single event and is the highest false-positive
-risk setting there is; the policies that ship that way either default to
-alert-only or are called out in `/shield thresholds view`.
+Thresholds are fixed, sensible defaults - there is nothing to tune. Destructive
+actions quarantine the actor; webhook, bot-add and guild-setting changes only
+alert, because those are routinely legitimate. (The underlying engine still
+supports per-detector tuning; the simple command surface does not expose it.)
 
 ## What it does in response
 
@@ -74,7 +74,7 @@ change that removes the attacker's ability to keep destroying things:
 If a dangerous role is out of reach, or the actor is the guild owner, or
 Shield lacks Manage Roles, then the incident is recorded and reported as
 **containment failed / partial**, with the exact reason, and the operator is
-pointed at `/shield lockdown enable`. Shield does not pretend.
+pointed at `/shield panic`. Shield does not pretend.
 
 Message-level abuse gets a timeout plus a bounded message cleanup (never a role
 strip). A join flood enables a **reversible** raid mode (verification level,
@@ -85,8 +85,7 @@ Guild owners are never sanctioned. They are always alerted on.
 
 ## Honest limitations
 
-These are properties of the Discord API, not bugs, and they are repeated in
-`/shield health`:
+These are properties of the Discord API, not bugs:
 
 - **No actor on the gateway.** Channel/role deletions, webhook changes and
   guild edits arrive with no actor. Attribution needs `View Audit Log` and is
@@ -247,7 +246,7 @@ https://discord.com/api/oauth2/authorize?client_id=<APPLICATION_ID>&permissions=
 
 **Role position matters more than permissions.** Shield can only modify roles
 *strictly below* its own highest role. Drag Shield's role above every role you
-want it to be able to strip. `/shield health` lists every dangerous role that
+want it to be able to strip. `/shield setup`/`/shield status` warn about missing permissions, and list every dangerous role that
 is currently out of reach.
 
 ## Configuration
@@ -283,99 +282,71 @@ hard coded and no ID is committed. `.env.example` is the full contract.
 
 ## Commands
 
-Slash commands only; there is no dashboard. All replies are ephemeral, every
-command is guild-only, and authority is re-checked **on the server** for every
-invocation and written to `command_audit`.
+Eleven slash commands, all under `/shield`, all ephemeral, all guild-only. Only
+the **server owner** can change anything (with `OPERATOR_FULL_AUTHORITY=true`,
+the bot operator can too — see below). Trusted users are *exempt from
+detection*, not given command access.
 
-Authority ladder: **owner** (the Discord guild owner — final authority) >
-**delegate** (explicitly granted the `manage_shield` trust scope) >
-**operator** (global `OWNERID`, diagnostics only) > nobody else.
-Setting `OPERATOR_FULL_AUTHORITY=true` promotes the operator to owner authority
-in every guild — for a single-owner self-hosted bot where the operator is the
-person in charge. It is off by default, grants command authority only (never
-detection exemption, so a nuke from the operator account is still caught), and
-removes the last backstop if that account is compromised.
-Administrator and Manage Guild grant **no** Shield authority, because those are
-exactly the permissions a compromised-admin attack abuses.
+| Command | What it does |
+|---|---|
+| `/shield setup` | Turn protection on. Creates a **Quarantined** role, picks a log channel, and switches to enforce. Optional: name your mod bot and log channel. |
+| `/shield modbot` | Name the moderation bot whose logs Shield reads (so it blames the moderator, not the bot). |
+| `/shield trust` | Stop policing a user or role — your admins, your bots. |
+| `/shield untrust` | Undo that. |
+| `/shield trusted` | List who's trusted. |
+| `/shield release` | Free a quarantined member and give their roles back. |
+| `/shield panic` | Lock the server down now. |
+| `/shield calm` | Lift the lockdown. |
+| `/shield off` / `/shield on` | Pause / resume all protection. |
+| `/shield status` | Is it on, plus recent incidents. |
 
-| Command | Authority | Purpose |
-|---|---|---|
-| `/shield status` | delegate | posture, recent incidents, snapshot age, false-positive rate |
-| `/shield health` | operator | intents, permissions, role hierarchy, database, audit-log access |
-| `/shield metrics` | operator | process counters |
-| `/shield enable` | **owner** | turn protection on (defaults to `alert_only` + dry run) |
-| `/shield disable` | **owner** | turn protection off (detection and snapshots continue) |
-| `/shield mode` | **owner** | `alert_only` / `enforce` / `lockdown` |
-| `/shield pause` / `/shield resume` | **owner** | emergency stop: record events, take no action, send nothing |
-| `/shield thresholds view` / `set` | delegate | inspect and tune detection |
-| `/shield thresholds reset` | **owner** | restore the strict defaults |
-| `/shield whitelist add` / `remove` | **owner** | scoped allowlist entries |
-| `/shield whitelist list` | delegate | show the allowlist |
-| `/shield logs set` / `test` | delegate | incident log and alert channels |
-| `/shield incidents list` / `show` / `acknowledge` | delegate | triage, mark false positives |
-| `/shield incidents export` | **owner** | JSON export for retention or review |
-| `/shield backup create` / `list` / `inspect` | delegate | snapshots and integrity checks |
-| `/shield backup settings` | **owner** | cadence, retention, webhook metadata |
-| `/shield restore preview` | delegate | diff against live state, returns an approval token |
-| `/shield restore apply` | **owner** | apply a previewed plan (token + explicit confirm) |
-| `/shield restore history` | delegate | past restore jobs |
-| `/shield lockdown enable` / `disable` / `raid` | **owner** | protective modes |
-| `/shield lockdown status` | delegate | current protective state |
+That's it. Anyone (except the owner, trusted users, and Shield itself) who
+deletes channels, mass-bans, strips roles or escalates permissions too fast is
+**quarantined** — every role pulled, dropped in the Quarantined role — and you
+get pinged. A join flood locks the server instead of banning joiners. The
+moderator behind a mod-bot action is read from that bot's own audit log.
 
-Allowlist scopes are narrow on purpose: `all`, `destructive`, `webhooks`,
-`messages`, `bots`, `guild_settings`, `manage_shield` (command authority
-only — a delegate is still policed by every detector), and `moderation_proxy`
-(bots only: Shield reads the moderator behind a moderation bot's bans and kicks
-from its audit reason and polices that moderator instead of the bot — see
-[`docs/DOCKER.md`](docs/DOCKER.md)).
+`OPERATOR_FULL_AUTHORITY=true` lets the bot operator (`OWNERID`) run these in
+every guild — for a single-owner self-hosted bot. Off by default; it is command
+authority only (a nuke from the operator account is still caught) and removes
+the last backstop if that account is compromised.
 
 ## Safe rollout procedure
 
-Shield's defaults are deliberately strict, and strict defaults produce false
-positives. Do not skip this.
+Quarantine is instant and strict, so validate before trusting it in a busy
+server:
 
-1. **Stage first.** Run against a throwaway guild. Follow the scripted
-   scenarios in [`docs/TESTING.md`](docs/TESTING.md).
-2. **`/shield logs set`** so you can actually see incidents.
-3. **`/shield health`** and fix every warning — especially role position and
-   `View Audit Log`.
-4. **`/shield enable mode:alert_only`.** A new guild is created disabled, in
-   `alert_only`, with `dry_run` on; Shield records and reports but never acts.
-5. **Watch for at least several days of normal traffic.** Use
-   `/shield incidents list` and mark noise with
-   `/shield incidents acknowledge false_positive:true`.
-6. **Tune.** Raise thresholds, widen windows, exempt busy channels
-   (`/shield thresholds set action:message_spam exempt_channel:#bots`), allowlist your legitimate automation with the narrowest scope that
-   works. Aim for a 7-day false-positive rate of zero before enforcing.
-7. **Enforce one detector at a time:** set its response while leaving
-   `dry_run: true` for the rest of the guild, then flip
-   `/shield enable mode:enforce dry_run:false` only once you trust it.
-8. **Keep `/shield pause` in reach.** It is the kill switch during planned
-   restructuring or if Shield misbehaves.
+1. **Stage first** in a throwaway server. Scripted scenarios are in
+   [`docs/TESTING.md`](docs/TESTING.md).
+2. **`/shield setup`** — it creates the Quarantined role, sets the log channel
+   and turns protection on. Check the reply for any missing-permission warnings;
+   fix them (especially **View Audit Log** and **Manage Roles**), and make sure
+   Shield's role sits **above** the roles it must be able to strip.
+3. **`/shield modbot @YourModBot`** so Shield blames the moderator, not the bot.
+4. **`/shield trust`** your admins and your other bots so routine work doesn't
+   trip it.
+5. **Test it:** delete two channels fast with a throwaway admin account and
+   confirm it gets quarantined and the log line appears. `/shield release` it.
+6. Keep **`/shield off`** / **`/shield panic`** in mind as your kill switch and
+   your big red button.
 
-## Backup and restoration
+## Snapshots
 
-Snapshots are taken at startup, on a per-guild schedule, on demand, and
-immediately before a restore. They capture roles (name, permissions, colour,
-hoist, mentionable, position), categories and channels (type, name, position,
-parent, topic, slowmode, NSFW, voice settings, permission overwrites), guild
-settings, and — only when the guild opts in — webhook **metadata**.
+Shield still snapshots each guild's structure automatically - at startup and on
+a schedule - capturing roles (name, permissions, colour, hoist, mentionable,
+position), categories and channels (type, name, position, parent, topic,
+slowmode, NSFW, voice settings, permission overwrites), guild settings, and,
+when enabled, webhook **metadata**. It never stores message content, webhook
+tokens, invite codes or member lists, and with `SNAPSHOT_ENCRYPTION_KEY` set the
+payload is gzipped and Fernet-encrypted before it reaches PostgreSQL. Each
+snapshot is checksummed.
 
-They deliberately do **not** capture message content, webhook tokens, invite
-codes or member lists. With `SNAPSHOT_ENCRYPTION_KEY` set, the payload is
-gzipped and Fernet-encrypted before it reaches PostgreSQL, so a database dump
-does not leak guild structure. Every snapshot is checksummed and can be
-verified with `/shield backup inspect`; one that fails structural validation is
-stored but can never be chosen as a restore source.
-
-Restoration is **additive**: it recreates what is missing and never deletes or
-renames what exists now, so a legitimate change made after the snapshot
-survives. `/shield restore preview` shows the exact operation list, what will
-be left untouched, what is skipped (managed roles, threads) and what is
-unrecoverable, then issues a short-lived, single-use, guild-scoped approval
-token. Only the guild owner can apply it, a pre-restore snapshot is taken
-first, the plan is recomputed against current state, and the result records
-old → new ID mapping plus precisely what was and was not restored.
+The simplification removed the `/shield backup` and `/shield restore` commands.
+The snapshots are still taken and the additive restore engine still exists
+(previewable, owner-approved, honest about what cannot be recovered); a simple
+one-command `/shield restore` can be re-added on request. Day to day, quarantine
+stops a nuke before much is destroyed - the attacker's roles are pulled within
+seconds - so restore is recovery of last resort, not the first line.
 
 ## Health endpoints
 

@@ -67,6 +67,7 @@ class GuildView:
     incident_cooldown_seconds: int = 60
     lockdown_active: bool = False
     raid_mode_active: bool = False
+    mod_bot_id: int | None = None
 
     @classmethod
     def from_row(cls, row: object) -> GuildView:
@@ -81,6 +82,7 @@ class GuildView:
             incident_cooldown_seconds=int(getattr(row, "incident_cooldown_seconds", 60)),
             lockdown_active=bool(getattr(row, "lockdown_active", False)),
             raid_mode_active=bool(getattr(row, "raid_mode_active", False)),
+            mod_bot_id=getattr(row, "mod_bot_id", None),
         )
 
 

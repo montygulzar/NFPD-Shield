@@ -144,6 +144,16 @@ class GuildSettings(TimestampMixin, Base):
     enabled_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     enabled_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
+    #: Simple mode: the role an actor is dropped into when quarantined.
+    quarantine_role_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: A moderation bot whose audit reasons name the real moderator. When set,
+    #: Shield reads the moderator from that bot's logs automatically.
+    mod_bot_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: True once /shield setup has run.
+    setup_complete: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+
     __table_args__ = (
         sa.CheckConstraint("policy_version >= 1", name="ck_guild_policy_version"),
         sa.CheckConstraint("snapshot_retention >= 1", name="ck_guild_snapshot_retention"),

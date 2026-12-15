@@ -93,7 +93,7 @@ async def latest_incident(db, guild_id: int):  # noqa: ANN001, ANN201
 
 
 # ---------------------------------------------------------------------
-async def test_confirmed_nuke_strips_only_dangerous_roles(harness):  # noqa: ANN001
+async def test_confirmed_nuke_quarantines_the_actor(harness):  # noqa: ANN001
     guild = harness.register_guild(build_guild())
     await enable_guild(harness.db, guild, log_channel_id=guild.id + 101)
     add_delete_audit(guild, 1, 555)
@@ -106,11 +106,11 @@ async def test_confirmed_nuke_strips_only_dangerous_roles(harness):  # noqa: ANN
         EnforcementStatus.PARTIAL.value,
     }
     attacker = guild.members[ATTACKER]
-    # Admin was removed; the colour role and @everyone were preserved.
-    assert attacker.removed_roles, "dangerous role should have been removed"
+    # Quarantine strips every removable role; @everyone is never touched.
+    assert attacker.removed_roles, "the attacker should have been quarantined"
     remaining = {r.name for r in attacker.roles}
-    assert "Admin" not in remaining
-    assert {"@everyone", "Blue"} <= remaining
+    assert "Admin" not in remaining and "Blue" not in remaining
+    assert remaining == {"@everyone"}
 
     incident = await latest_incident(harness.db, guild.id)
     assert incident.actor_id == ATTACKER
@@ -194,7 +194,7 @@ async def test_dry_run_changes_nothing(harness):  # noqa: ANN001
     incident = await latest_incident(harness.db, guild.id)
     assert incident.dry_run is True
     assert incident.outcome is EnforcementStatus.DRY_RUN
-    assert incident.details["would_have_done"] == "strip_dangerous_roles"
+    assert incident.details["would_have_done"] == "quarantine"
 
 
 async def test_alert_only_guild_records_but_does_not_act(harness):  # noqa: ANN001

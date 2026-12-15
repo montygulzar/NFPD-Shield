@@ -30,7 +30,7 @@ log = get_logger("bot")
 
 #: Cog modules loaded at startup, in order.
 EXTENSIONS = (
-    "shield.commands.core",
+    "shield.commands.simple",
     "shield.events.member_events",
     "shield.events.message_events",
     "shield.events.admin_events",
@@ -303,13 +303,11 @@ class ShieldBot(commands.Bot):
                     "Protection starts **disabled** and in **alert-only** mode: Shield "
                     "will observe and report, but will not act until you explicitly "
                     "enable it.\n\n"
-                    "Next steps:\n"
-                    "1. `/shield logs set` - choose an incident log channel\n"
-                    "2. `/shield health` - check intents, permissions and role hierarchy\n"
-                    "3. `/shield enable mode:alert_only` - watch for a few days\n"
-                    "4. `/shield thresholds view` - tune anything noisy\n"
-                    "5. `/shield enable mode:enforce dry_run:false` - only once validated\n\n"
-                    "Only you, the guild owner, can change the protection state."
+                    "**One command to start:** `/shield setup` - it creates a "
+                    "quarantine role, picks a log channel, and turns protection on.\n"
+                    "Then `/shield trust` your admins and bots so they aren't caught, "
+                    "and `/shield modbot` so Shield blames the moderator, not your mod bot.\n\n"
+                    "Only you, the server owner, can change this."
                 )
             except Exception:  # noqa: BLE001 - DMs closed
                 pass

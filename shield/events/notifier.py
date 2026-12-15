@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from shield.constants import EnforcementStatus, ResponseAction, Severity
+from shield.constants import ResponseAction, Severity
 from shield.enforcement.ratelimit import RateLimiter, call_with_retry
 from shield.observability.logging import get_logger
 from shield.observability.metrics import METRICS
@@ -67,19 +67,13 @@ class Notifier:
             )
             return False
 
-        embed = self._build_embed(
-            guild=guild,
-            incident_id=incident_id,
+        message = self._simple_message(
             action=action,
-            severity=severity,
-            reason=reason,
             decision_code=decision_code,
             response=response,
             dry_run=dry_run,
             actor_id=actor_id,
             confidence=confidence,
-            target_label=target_label,
-            correlation_id=correlation_id,
             evidence=evidence,
             enforcement=enforcement,
         )
@@ -102,7 +96,7 @@ class Notifier:
                 continue
             try:
                 await call_with_retry(
-                    lambda c=channel: c.send(embed=embed), description="send incident embed"
+                    lambda c=channel: c.send(message), description="send incident alert"
                 )
                 sent = True
                 METRICS.incr("notifications_sent_total")
@@ -135,85 +129,51 @@ class Notifier:
             return False
 
     # -- embed ---------------------------------------------------------
-    def _build_embed(self, **kw: Any):  # noqa: ANN202
-        import discord
+    def _simple_message(
+        self,
+        *,
+        action: str,
+        decision_code: str,
+        response: ResponseAction,
+        dry_run: bool,
+        actor_id: int | None,
+        confidence: str,
+        evidence: dict[str, Any],
+        enforcement: dict[str, Any] | None,
+    ) -> str:
+        """One plain line for the log channel. No embeds, no correlation IDs."""
+        who = f"<@{actor_id}>" if actor_id else "someone (unidentified)"
+        pretty = action.replace("_", " ")
+        count = evidence.get("window_count")
+        window = evidence.get("window_seconds")
+        burst = f" ({count} in {window}s)" if count and window else ""
 
-        severity: Severity = kw["severity"]
-        dry_run: bool = kw["dry_run"]
-        response: ResponseAction = kw["response"]
-        enforcement: dict[str, Any] | None = kw["enforcement"]
-        code: str = kw["decision_code"]
+        if decision_code == "owner_alert_only":
+            return f"ℹ️ The server owner did **{pretty}**{burst}. No action taken."
+        if decision_code == "unconfirmed_actor":
+            return (
+                f"⚠️ **{pretty}**{burst} detected, but I couldn't confirm who did it "
+                "(need View Audit Log). No action taken."
+            )
+        if decision_code == "enforcement_blocked":
+            return (
+                f"🚨 **{pretty}**{burst} by {who} — **I couldn't stop them** "
+                "(they're above me or I lack permissions). Move my role up or lock down."
+            )
+        if dry_run or decision_code in {"alert_only_mode", "dry_run"}:
+            return f"👀 Would act on **{pretty}**{burst} by {who} (protection not fully on)."
 
-        prefix = "DRY RUN" if dry_run else "INCIDENT"
-        if code == "alert_only_mode":
-            prefix = "ALERT ONLY"
-        elif code == "owner_alert_only":
-            prefix = "OWNER ACTION"
-        elif code == "unconfirmed_actor":
-            prefix = "UNATTRIBUTED"
-        elif code == "enforcement_blocked":
-            prefix = "CONTAINMENT FAILED"
-
-        title = f"[{prefix}] {kw['action'].replace('_', ' ').title()}"
-        embed = discord.Embed(
-            title=title[:256],
-            description=str(kw["reason"])[:2000],
-            colour=SEVERITY_COLORS.get(severity, 0x5865F2),
-        )
-        incident_id = kw["incident_id"]
-        embed.add_field(
-            name="Incident",
-            value=f"`#{incident_id}`" if incident_id else "`not persisted (database unavailable)`",
-            inline=True,
-        )
-        embed.add_field(name="Severity", value=severity.value, inline=True)
-        actor_id = kw["actor_id"]
-        embed.add_field(
-            name="Actor",
-            value=(f"<@{actor_id}> (`{actor_id}`)" if actor_id else "unidentified"),
-            inline=True,
-        )
-        embed.add_field(
-            name="Attribution",
-            value=CONFIDENCE_LABEL.get(kw["confidence"], kw["confidence"]),
-            inline=False,
-        )
-        if kw.get("target_label"):
-            embed.add_field(name="Target", value=str(kw["target_label"])[:1000], inline=False)
-
-        evidence = kw.get("evidence") or {}
-        evidence_lines = [
-            f"events in window: **{evidence.get('window_count', '?')}** "
-            f"(threshold {evidence.get('threshold', '?')} / "
-            f"{evidence.get('window_seconds', '?')}s)"
-        ]
-        if evidence.get("window_distinct"):
-            evidence_lines.append(f"distinct targets: **{evidence['window_distinct']}**")
-        if evidence.get("escalation_level"):
-            evidence_lines.append(f"escalation level: **{evidence['escalation_level']}**")
-        if evidence.get("trust_basis") and evidence["trust_basis"] != "none":
-            evidence_lines.append(f"trust basis: `{evidence['trust_basis']}`")
-        embed.add_field(name="Evidence", value="\n".join(evidence_lines)[:1000], inline=False)
-
-        if dry_run:
-            action_text = f"Would have applied **{response.value}** (dry run: nothing changed)."
-        elif enforcement:
-            status = enforcement.get("status", "unknown")
-            action_text = f"**{response.value}** -> `{status}`\n{enforcement.get('summary', '')}"
-            if enforcement.get("residual_risk"):
-                action_text += (
-                    "\n**Containment incomplete** - manual intervention required."
-                )
+        residual = (enforcement or {}).get("residual_risk")
+        if response is ResponseAction.QUARANTINE:
+            head = f"🚫 Quarantined {who} — **{pretty}**{burst}."
+        elif response is ResponseAction.TIMEOUT:
+            head = f"⏳ Timed out {who} — **{pretty}**{burst}."
+        elif response is ResponseAction.RAID_MODE:
+            head = f"🛡️ **Raid mode ON** — join flood{burst}. Nobody was banned."
+        elif response is ResponseAction.LOCKDOWN:
+            head = f"🔒 **Server locked down** — {pretty}{burst}."
         else:
-            action_text = f"**{response.value}** (no enforcement record)"
-        embed.add_field(name="Response", value=action_text[:1000], inline=False)
-
-        if enforcement and enforcement.get("steps"):
-            lines = []
-            for step in enforcement["steps"][:5]:
-                marker = "+" if step.get("status") == EnforcementStatus.SUCCEEDED.value else "!"
-                lines.append(f"{marker} `{step.get('action')}` {step.get('detail', '')}")
-            embed.add_field(name="Steps", value="\n".join(lines)[:1000], inline=False)
-
-        embed.set_footer(text=f"correlation {kw['correlation_id']}"[:2048])
-        return embed
+            head = f"⚠️ **{pretty}**{burst} by {who}."
+        if residual:
+            head += " ⚠️ Containment incomplete — check my role position."
+        return head
