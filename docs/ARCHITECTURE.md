@@ -1,5 +1,7 @@
 # Architecture
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 ## 1. Design constraints
 
 Five facts about the Discord API shape everything else:

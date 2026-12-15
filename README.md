@@ -246,7 +246,7 @@ https://discord.com/api/oauth2/authorize?client_id=<APPLICATION_ID>&permissions=
 
 **Role position matters more than permissions.** Shield can only modify roles
 *strictly below* its own highest role. Drag Shield's role above every role you
-want it to be able to strip. `/shield setup`/`/shield status` warn about missing permissions, and list every dangerous role that
+want it to be able to strip. `/shield test` and `/shield status` warn about missing permissions, and list every dangerous role that
 is currently out of reach.
 
 ## Configuration
@@ -282,27 +282,37 @@ hard coded and no ID is committed. `.env.example` is the full contract.
 
 ## Commands
 
-Eleven slash commands, all under `/shield`, all ephemeral, all guild-only. Only
-the **server owner** can change anything (with `OPERATOR_FULL_AUTHORITY=true`,
-the bot operator can too — see below). Trusted users are *exempt from
-detection*, not given command access.
+Fifteen slash commands under `/shield`, all ephemeral, all guild-only. Only the
+**server owner** can run them (with `OPERATOR_FULL_AUTHORITY=true` the bot
+operator can too — see below). Trusted users are *exempt from detection*, not
+given command access. Type **`/shield help`** in Discord for the same list with
+clickable commands.
 
-| Command | What it does |
-|---|---|
-| `/shield setup` | Turn protection on. Creates a **Quarantined** role, picks a log channel, and switches to enforce. Optional: name your mod bot and log channel. |
-| `/shield modbot` | Name the moderation bot whose logs Shield reads (so it blames the moderator, not the bot). |
-| `/shield trust` | Stop policing a user or role — your admins, your bots. |
-| `/shield untrust` | Undo that. |
-| `/shield trusted` | List who's trusted. |
-| `/shield release` | Free a quarantined member and give their roles back. |
-| `/shield panic` | Lock the server down now. |
-| `/shield calm` | Lift the lockdown. |
-| `/shield off` / `/shield on` | Pause / resume all protection. |
-| `/shield status` | Is it on, plus recent incidents. |
+| | Command | What it does |
+|---|---|---|
+| **Start** | `/shield setup` | Turn protection on in one step: creates the **Quarantined** role, picks a log channel, switches to enforce. |
+| | `/shield test [member]` | Health check (permissions, role order, log channel, mod-bot link, intents), posts a clearly-marked sample alert, and with a member previews exactly what quarantine would do to them. **Changes nothing.** |
+| | `/shield modbot` | Name your moderation bot so Shield blames the moderator, not the bot. |
+| | `/shield help` | The command list. |
+| **Respond** | `/shield release [trust]` | Free a quarantined member and give their roles back (optionally trust them too). |
+| | `/shield panic` / `calm` | Lock the server down now (asks to confirm) / lift it. |
+| | `/shield off` / `on` | Pause (asks to confirm) / resume all protection. |
+| | `/shield restore` | Rebuild deleted channels and roles from the latest backup. Previews, asks to confirm, takes a safety backup first. |
+| **Tune** | `/shield trust` / `untrust` | Stop policing a user or role — your admins, your bots — or undo that. |
+| | `/shield sensitivity` | `strict`, `normal` or `relaxed`. One setting instead of a dozen thresholds. |
+| **Look** | `/shield status` | State, sensitivity, trusted list, this week's counts, backup age, and anything that needs fixing. |
+| | `/shield incidents` | Paged incident history. |
+
+Alerts are compact embeds in your log channel. A quarantine pings the owner and
+carries three buttons: **Release**, **Release & trust**, **Keep quarantined**.
+They are persistent (still work after a restart), owner-only on the server side
+(an admin who can see the channel gets a refusal, and the attempt is audited),
+and resolve the alert in place. The quarantined member also gets a short DM
+explaining what happened.
 
 That's it. Anyone (except the owner, trusted users, and Shield itself) who
 deletes channels, mass-bans, strips roles or escalates permissions too fast is
-**quarantined** — every role pulled, dropped in the Quarantined role — and you
+**quarantined** — every role pulled, dropped in the Quarantined role, and muted — and you
 get pinged. A join flood locks the server instead of banning joiners. The
 moderator behind a mod-bot action is read from that bot's own audit log.
 
@@ -323,10 +333,11 @@ server:
    fix them (especially **View Audit Log** and **Manage Roles**), and make sure
    Shield's role sits **above** the roles it must be able to strip.
 3. **`/shield modbot @YourModBot`** so Shield blames the moderator, not the bot.
+   Then run **`/shield test`**: it must show no red items and posts a sample alert.
 4. **`/shield trust`** your admins and your other bots so routine work doesn't
    trip it.
 5. **Test it:** delete two channels fast with a throwaway admin account and
-   confirm it gets quarantined and the log line appears. `/shield release` it.
+   confirm it gets quarantined and the alert appears. Press **Release** on it.
 6. Keep **`/shield off`** / **`/shield panic`** in mind as your kill switch and
    your big red button.
 
@@ -341,12 +352,11 @@ tokens, invite codes or member lists, and with `SNAPSHOT_ENCRYPTION_KEY` set the
 payload is gzipped and Fernet-encrypted before it reaches PostgreSQL. Each
 snapshot is checksummed.
 
-The simplification removed the `/shield backup` and `/shield restore` commands.
-The snapshots are still taken and the additive restore engine still exists
-(previewable, owner-approved, honest about what cannot be recovered); a simple
-one-command `/shield restore` can be re-added on request. Day to day, quarantine
-stops a nuke before much is destroyed - the attacker's roles are pulled within
-seconds - so restore is recovery of last resort, not the first line.
+`/shield restore` rebuilds what is missing from the latest valid snapshot: it
+previews the plan, asks you to confirm, takes a safety snapshot first, and only
+ever *adds* (nothing that exists now is touched). It is honest about what cannot
+come back (message history, IDs, invites, webhook tokens). Quarantine stops a
+nuke within seconds, so restore is recovery of last resort, not the first line.
 
 ## Health endpoints
 

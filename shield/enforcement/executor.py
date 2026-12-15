@@ -44,6 +44,10 @@ from shield.policies.engine import Decision, PolicyView
 
 log = get_logger("enforcement")
 
+#: How long a quarantined member is muted. Discord caps a timeout at 28 days; a
+#: little under that keeps the request valid. /shield release lifts it early.
+QUARANTINE_MUTE = timedelta(days=28) - timedelta(minutes=5)
+
 
 @dataclass(slots=True)
 class Step:
@@ -376,6 +380,19 @@ class ResponseExecutor:
                 summary=step.detail,
             )
 
+        quarantine_role = await self._quarantine_role(guild)
+        if quarantine_role is not None and quarantine_role in getattr(member, "roles", ()):
+            # A second hit must not overwrite the saved roles of the first one, or
+            # /shield release would have nothing to give back.
+            step = Step(
+                "quarantine",
+                EnforcementStatus.SKIPPED,
+                "already quarantined",
+                target_id=member.id,
+            )
+            await self._record_step(guild.id, incident_id, step, event)
+            return ExecutionReport(EnforcementStatus.SKIPPED, [step], summary=step.detail)
+
         plan = plan_role_strip(
             actor=role_views_from_member(member, guild.id),
             bot_top_position=int(getattr(getattr(me, "top_role", None), "position", 0) or 0),
@@ -397,7 +414,6 @@ class ResponseExecutor:
             )
             return ExecutionReport(EnforcementStatus.SKIPPED, [step], summary=step.detail)
 
-        quarantine_role = await self._quarantine_role(guild)
         role_objects = [
             r for r in getattr(member, "roles", ()) if int(r.id) in set(plan.removable_ids)
         ]
@@ -427,15 +443,35 @@ class ResponseExecutor:
                 summary=step.detail,
             )
 
+        # Stripping roles alone leaves them free to chat on @everyone's permissions,
+        # so also mute them. Best effort: it needs Moderate Members and a target
+        # below Shield, and is skipped (not failed) when Discord refuses.
+        muted = False
+        if "administrator" in bot_perms or "moderate_members" in bot_perms:
+            self.selfguard.register(guild.id, "member_update", int(member.id))
+            try:
+                await call_with_retry(
+                    lambda: member.timeout(
+                        datetime.now(tz=timezone.utc) + QUARANTINE_MUTE, reason=reason
+                    ),
+                    attempts=2,
+                    description="mute quarantined member",
+                )
+                muted = True
+            except Exception:  # noqa: BLE001 - e.g. a role we could not remove keeps admin
+                muted = False
+
         quarantined = quarantine_role is not None
         detail = (
-            f"stripped {len(role_objects)} role(s)"
-            + (" and applied the quarantine role" if quarantined else " (no quarantine role set)")
+            f"pulled {len(role_objects)} role(s)"
+            + (", applied the Quarantined role" if quarantined else ", no Quarantined role set")
+            + (" and muted them" if muted else "")
             + (f"; {len(plan.blocked)} role(s) out of reach" if plan.residual_risk else "")
         )
         status = EnforcementStatus.PARTIAL if plan.residual_risk else EnforcementStatus.SUCCEEDED
         after = {
             "removed": [{"id": r.id, "name": r.name} for r in plan.removable],
+            "muted": muted,
             "quarantine_role": int(getattr(quarantine_role, "id", 0)) or None,
             "blocked": plan.as_dict()["blocked"],
         }

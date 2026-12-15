@@ -159,8 +159,8 @@ docker exec nfpd-shield alembic current
 docker compose logs --no-color | grep -c "$(grep '^DISCORD_TOKEN=' .env | cut -d= -f2-)"   # expect 0
 ```
 
-Then in Discord: `/shield health`, `/shield logs set`, and
-`/shield enable mode:alert_only`. The rollout procedure in the README still
+Then in Discord: `/shield setup`, then `/shield test` (it must show no red
+items). The rollout procedure in the README still
 applies — containerising Shield does not make its strict defaults any safer to
 enable blind.
 
@@ -284,23 +284,20 @@ Two more things to settle before an incident, not during one:
 
 **1. The mod bot's own structural work can still trip Shield.** The proxy link
 covers moderator-issued actions; `/restorebackup` recreating roles and channels
-crosses `role_create_flood` and `channel_create_flood`; its guild edits cross
-`guild_settings_change`. Options, in increasing order of how much protection you
-give up:
+crosses the create-flood detectors, and its guild edits cross the settings
+detector. Two options:
 
 ```
-# Narrow: let it change guild settings, keep the flood detectors armed
-/shield whitelist add user:@NFPD-Mod-Bot scope:guild_settings reason:"mod bot"
+# Exempt it (simple, but see the cost below)
+/shield trust role:@NFPD-Mod-Bot      # or user: for a bot account
 
-# Broad: also exempt it from destructive detectors (needed for /restorebackup)
-/shield whitelist add user:@NFPD-Mod-Bot scope:guild_settings extra_scope:destructive
+# Or leave it un-trusted and run restores with /shield off first, then /shield on
 ```
 
-State the cost plainly: an allowlisted bot bypasses those detectors entirely, so
-a stolen mod-bot token becomes an unmonitored path to a nuke — and "malicious
-bot" is in Shield's threat model. The narrow entry plus
-`/shield thresholds set action:role_create_flood response:alert_only` keeps a
-real mass-create visible while silencing the routine false positive.
+State the cost plainly: a trusted bot bypasses detection entirely, so a stolen
+mod-bot token becomes an unmonitored path to a nuke — and "malicious bot" is in
+Shield's threat model. Prefer pausing around a planned `/restorebackup` if that
+is rare; trust the bot only if its structural work is routine.
 
 **2. Decide who owns backup and restore.** The mod bot's `/backupserver` writes
 JSON to a Discord attachment (portable, offline, no database). Shield's

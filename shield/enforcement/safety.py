@@ -146,7 +146,10 @@ def plan_role_strip(
             continue
         removable.append(role)
 
-    residual = bool(blocked)
+    # Only a *dangerous* role we cannot remove leaves the actor able to keep
+    # doing damage. A harmless unremovable role (a Server Booster role, say) must
+    # not turn an otherwise complete quarantine into "containment incomplete".
+    residual = any(role.is_dangerous for role, _ in blocked)
     if removable and not residual:
         reason = (
             f"removing {len(removable)} dangerous role(s) strictly below Shield's "

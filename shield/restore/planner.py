@@ -158,6 +158,23 @@ def live_state_from_guild(guild) -> tuple[list[LiveRole], list[LiveChannel]]:  #
     return roles, channels
 
 
+def live_settings_from_guild(guild) -> dict[str, Any]:  # noqa: ANN001
+    """The guild settings a restore may change, as snapshot-style strings.
+
+    Settings the guild object does not expose are left out, and an absent value is
+    never treated as "already correct".
+    """
+    out: dict[str, Any] = {}
+    for field_name in ("verification_level", "explicit_content_filter", "default_notifications"):
+        value = getattr(guild, field_name, None)
+        if value is not None:
+            out[field_name] = getattr(value, "name", str(value))
+    name = getattr(guild, "name", None)
+    if name:
+        out["name"] = str(name)
+    return out
+
+
 def build_plan(
     *,
     guild_id: int,
@@ -167,6 +184,7 @@ def build_plan(
     live_channels: Iterable[LiveChannel],
     scope: set[str] | None = None,
     restore_overwrites: bool = True,
+    live_settings: dict[str, Any] | None = None,
 ) -> RestorePlan:
     """Diff a snapshot payload against live state and produce an ordered plan."""
     wanted = scope or {"roles", "categories", "channels", "overwrites", "settings"}
@@ -294,7 +312,7 @@ def build_plan(
         snap_guild = payload.get("guild", {})
         for field_name in ("verification_level", "explicit_content_filter", "default_notifications"):
             value = snap_guild.get(field_name)
-            if value:
+            if value and (live_settings or {}).get(field_name) != value:
                 plan.items.append(
                     PlanItem(
                         op="restore_setting",
@@ -302,7 +320,7 @@ def build_plan(
                         detail={"field": field_name, "value": value},
                     )
                 )
-        if snap_guild.get("name"):
+        if snap_guild.get("name") and (live_settings or {}).get("name") != snap_guild["name"]:
             plan.items.append(
                 PlanItem(
                     op="restore_setting",

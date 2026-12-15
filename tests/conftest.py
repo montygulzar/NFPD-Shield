@@ -14,6 +14,7 @@ here. The PostgreSQL paths themselves are covered by the staging test plan in
 from __future__ import annotations
 
 import asyncio
+import types
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -74,6 +75,10 @@ class FakeRole:
         return False
 
     @property
+    def mention(self) -> str:
+        return f"<@&{self.id}>"
+
+    @property
     def color(self) -> discord.Colour:
         return self.colour
 
@@ -99,6 +104,7 @@ class FakeMember:
     fail_remove_roles: Exception | None = None
     fail_add_roles: Exception | None = None
     fail_timeout: Exception | None = None
+    fail_dm: Exception | None = None
 
     def __str__(self) -> str:
         return self.name
@@ -138,8 +144,14 @@ class FakeMember:
         self.timed_out_until = until
         self.timeouts.append((until, reason or ""))
 
-    async def send(self, content: str) -> None:
-        self.dms.append(content)
+    async def send(self, content: str | None = None, *, embed: Any = None, **kwargs: Any) -> None:
+        if self.fail_dm is not None:
+            raise self.fail_dm
+        self.dms.append(embed if embed is not None else content)
+
+    @property
+    def display_avatar(self) -> Any:
+        return types.SimpleNamespace(url="https://cdn.example.invalid/avatar.png")
 
     @property
     def mention(self) -> str:
@@ -169,6 +181,7 @@ class FakeChannel:
         )
     )
     sent: list[Any] = field(default_factory=list)
+    sent_full: list[dict] = field(default_factory=list)
     purged: list[dict] = field(default_factory=list)
     edits: list[dict] = field(default_factory=list)
     purge_result: list[Any] = field(default_factory=list)
@@ -188,6 +201,7 @@ class FakeChannel:
 
     async def send(self, content: str | None = None, embed: Any = None, **kwargs: Any) -> None:
         self.sent.append(embed if embed is not None else content)
+        self.sent_full.append({"content": content, "embed": embed, **kwargs})
 
     async def purge(self, **kwargs: Any) -> list[Any]:
         if self.fail_purge is not None:
@@ -254,6 +268,7 @@ class FakeGuild:
     fail_edit: Exception | None = None
     fail_create_role: Exception | None = None
     fail_create_channel: Exception | None = None
+    uncached_channel_ids: set = field(default_factory=set)
     _next_id: int = 900000000000000000
 
     # -- lookups -------------------------------------------------------
@@ -270,7 +285,15 @@ class FakeGuild:
         return next((r for r in self.roles if r.id == int(role_id)), None)
 
     def get_channel(self, channel_id: int) -> FakeChannel | None:
+        if int(channel_id) in self.uncached_channel_ids:
+            return None
         return next((c for c in self.channels if c.id == int(channel_id)), None)
+
+    async def fetch_channel(self, channel_id: int) -> FakeChannel:
+        channel = next((c for c in self.channels if c.id == int(channel_id)), None)
+        if channel is None:
+            raise discord.NotFound(_FakeResponse(404), "channel not found")
+        return channel
 
     @property
     def text_channels(self) -> list[FakeChannel]:
@@ -674,6 +697,7 @@ class FakeResponseProxy:
     def __init__(self) -> None:
         self._done = False
         self.messages: list[dict] = []
+        self.edits: list[dict] = []
         self.deferred = False
 
     def is_done(self) -> bool:
@@ -686,6 +710,10 @@ class FakeResponseProxy:
     async def send_message(self, content: str | None = None, **kwargs: Any) -> None:
         self._done = True
         self.messages.append({"content": content, **kwargs})
+
+    async def edit_message(self, **kwargs: Any) -> None:
+        self._done = True
+        self.edits.append(kwargs)
 
 
 class FakeFollowup:
@@ -705,9 +733,14 @@ class FakeInteraction:
         self.guild_id = guild.id if guild is not None else None
         self.user = user
         self.channel = None  # a /setup without an explicit log channel reads this
+        self.message: Any = None  # the message a pressed button belongs to
+        self.original_edits: list[dict] = []
         self.response = FakeResponseProxy()
         self.sent: list[dict] = []
         self.followup = FakeFollowup(self.sent)
+
+    async def edit_original_response(self, **kwargs: Any) -> None:
+        self.original_edits.append(kwargs)
 
     @property
     def replies(self) -> list[dict]:
@@ -718,10 +751,14 @@ class FakeInteraction:
         for message in self.replies:
             if message.get("content"):
                 parts.append(str(message["content"]))
-            embed = message.get("embed")
-            if embed is not None:
-                parts.append(str(getattr(embed, "title", "")))
-                parts.append(str(getattr(embed, "description", "")))
+            embeds = list(message.get("embeds") or [])
+            if message.get("embed") is not None:
+                embeds.append(message["embed"])
+            for embed in embeds:
+                author = getattr(getattr(embed, "author", None), "name", None)
+                for piece in (getattr(embed, "title", None), author, getattr(embed, "description", None)):
+                    if piece:
+                        parts.append(str(piece))
                 for fld in getattr(embed, "fields", []) or []:
                     parts.append(f"{fld.name}: {fld.value}")
         return "\n".join(parts)
@@ -774,3 +811,86 @@ class FakeWebhook:
     @property
     def type(self):  # noqa: ANN201
         return discord.WebhookType.incoming
+
+
+# ---------------------------------------------------------------------
+# Button helpers
+# ---------------------------------------------------------------------
+async def wait_for_view(inter: FakeInteraction, kind: type, *, timeout: float = 5.0) -> Any:
+    """The first view of ``kind`` a command has sent on ``inter``."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        for message in inter.sent:
+            view = message.get("view")
+            if isinstance(view, kind):
+                return view
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"no {kind.__name__} was sent")
+
+
+async def run_and_confirm(
+    command: Any, inter: FakeInteraction, *, confirm: bool = True, as_user: Any = None
+) -> Any:
+    """Run a command that asks for confirmation, then press Confirm or Cancel.
+
+    A fake followup never attaches a view to discord.py's view store, so its
+    timeout never starts; a command that awaits ``view.wait()`` would hang
+    forever unless a test presses a button.
+    """
+    from shield.ui import ConfirmView
+
+    task = asyncio.create_task(command)
+    try:
+        view = await wait_for_view(inter, ConfirmView)
+        click = FakeInteraction(inter.client, inter.guild, as_user or inter.user)
+        if await view.interaction_check(click):
+            await (view.confirm if confirm else view.cancel).callback(click)
+        return click
+    finally:
+        await asyncio.wait_for(task, 10)
+
+
+async def quarantine_attacker(
+    harness: Any,
+    guild: FakeGuild,
+    *,
+    target_id: int = 555,
+    entry_id: int = 5,
+    attacker: int | None = None,
+) -> FakeRole:
+    """Drive a real channel-delete nuke through the pipeline.
+
+    Creates the Quarantined role, wires it into the guild settings, and lets the
+    pipeline catch the attacker. Returns the Quarantined role.
+    """
+    from shield.db.repositories import UnitOfWork
+    from shield.events.normalize import NormalizedEvent
+
+    who = attacker or ATTACKER
+    role = next((r for r in guild.roles if r.name == "Quarantined"), None)
+    if role is None:
+        role = await guild.create_role(name="Quarantined")
+        async with harness.db.begin() as session:
+            await UnitOfWork(session).guilds.update(guild.id, quarantine_role_id=int(role.id))
+        harness.pipeline.state_cache.invalidate(guild.id)
+    guild.audit_entries.append(
+        audit_entry(
+            entry_id=entry_id,
+            actor_id=who,
+            target_id=target_id,
+            action=discord.AuditLogAction.channel_delete,
+            age_seconds=0.1,
+        )
+    )
+    await harness.pipeline.handle(
+        NormalizedEvent(
+            guild_id=guild.id,
+            action_key=__import__("shield.constants", fromlist=["ActionKey"]).ActionKey.CHANNEL_DELETE,
+            source=__import__("shield.constants", fromlist=["EventSource"]).EventSource.GATEWAY,
+            occurred_at=datetime.now(tz=timezone.utc),
+            target_type="channel",
+            target_id=target_id,
+        ),
+        guild,
+    )
+    return role

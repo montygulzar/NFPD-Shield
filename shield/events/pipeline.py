@@ -392,19 +392,17 @@ class EventPipeline:
                 guild,
                 incident_id=incident_id,
                 action=event.action_key.value,
-                severity=decision.severity,
                 reason=decision.reason,
                 decision_code=decision.code,
                 response=decision.response,
                 dry_run=decision.dry_run,
                 actor_id=event.actor_id,
-                confidence=event.actor_confidence.value,
                 target_label=self._target_label(event),
-                correlation_id=event.correlation_id,
                 evidence=decision.details,
                 enforcement=enforcement_payload,
                 log_channel_id=state.log_channel_id,
                 alert_channel_id=state.alert_channel_id,
+                via_bot_id=event.payload.get("via_proxy_bot"),
             )
             if notified and incident_id is not None:
                 await self._safe_db(
