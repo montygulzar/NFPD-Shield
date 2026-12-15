@@ -256,7 +256,7 @@ async def test_modbot_command_sets_the_proxy_and_rejects_humans(harness, shield_
 
     human = FakeInteraction(bot, guild, guild.members[OWNER_A])
     await type(cog).modbot.callback(cog, human, guild.members[MOD])
-    assert "not a bot" in human.text()
+    assert "isn't a bot" in human.text()
 
     ok = FakeInteraction(bot, guild, guild.members[OWNER_A])
     await type(cog).modbot.callback(cog, ok, mod_bot)

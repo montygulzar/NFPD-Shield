@@ -21,6 +21,7 @@ from tests.conftest import (
     audit_entry,
     build_guild,
     enable_guild,
+    run_and_confirm,
 )
 
 OPERATOR = 1195765102725582968
@@ -42,8 +43,8 @@ async def test_setup_turns_everything_on_in_one_command(harness, shield_config):
     await type(cog).setup.callback(cog, inter, mod_bot, log)
 
     text = inter.text()
-    assert "Protection is ON" in text
-    assert QUARANTINE_ROLE_NAME in text
+    assert "Protection is on" in text
+    assert "Created the" in text
     async with harness.db.begin() as session:
         s = await UnitOfWork(session).guilds.get(guild.id)
     assert s.enabled and s.setup_complete and not s.dry_run and not s.paused
@@ -71,7 +72,7 @@ async def test_setup_warns_about_missing_permissions(harness, shield_config):  #
     assert "missing permissions" in inter.text().lower()
 
 
-async def test_trust_untrust_and_list(harness, shield_config):  # noqa: ANN001
+async def test_trust_untrust_and_status_lists_them(harness, shield_config):  # noqa: ANN001
     cog, bot = cog_and_bot(shield_config, harness.db, harness)
     guild = harness.register_guild(build_guild())
     owner = guild.members[OWNER_A]
@@ -81,12 +82,12 @@ async def test_trust_untrust_and_list(harness, shield_config):  # noqa: ANN001
     assert "Trusted" in add.text()
 
     listing = FakeInteraction(bot, guild, owner)
-    await type(cog).trusted.callback(cog, listing)
-    assert f"<@{MOD}>" in listing.text()
+    await type(cog).status.callback(cog, listing)
+    assert f"<@{MOD}>" in listing.text() and "Trusted (1)" in listing.text()
 
     rm = FakeInteraction(bot, guild, owner)
     await type(cog).untrust.callback(cog, rm, guild.members[MOD], None)
-    assert "Untrusted" in rm.text()
+    assert "No longer trusted" in rm.text()
 
 
 async def test_trust_refuses_everyone_and_requires_one_target(harness, shield_config):  # noqa: ANN001
@@ -152,9 +153,10 @@ async def test_quarantine_strips_roles_and_applies_the_role(harness, shield_conf
     assert attacker.removed_roles, "roles were pulled"
     assert {r.name for r in attacker.roles} == {"@everyone", QUARANTINE_ROLE_NAME}
     assert qrole in attacker.roles
-    # the simple log line, not an embed
-    posted = str(guild.get_channel(guild.id + 101).sent[0])
-    assert "Quarantined" in posted and "channel delete" in posted
+    alert = guild.get_channel(guild.id + 101).sent[0]
+    assert "Quarantined" in alert.author.name
+    assert "Channel deleted" in alert.fields[1].value, "what happened, with the burst"
+    assert f"<@{ATTACKER}>" in alert.fields[0].value, "who, as a mention plus id"
 
 
 async def test_release_restores_the_roles(harness, shield_config):  # noqa: ANN001
@@ -181,7 +183,7 @@ async def test_panic_and_calm(harness, shield_config):  # noqa: ANN001
     channel.slowmode_delay = 0
 
     p = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(cog).panic.callback(cog, p)
+    await run_and_confirm(type(cog).panic.callback(cog, p), p)
     assert "locked down" in p.text().lower()
     assert guild.verification_level is discord.VerificationLevel.highest
 
@@ -199,7 +201,7 @@ async def test_off_and_on(harness, shield_config):  # noqa: ANN001
         await UnitOfWork(session).guilds.update(guild.id, setup_complete=True)
 
     off = FakeInteraction(bot, guild, guild.members[OWNER_A])
-    await type(cog).off.callback(cog, off)
+    await run_and_confirm(type(cog).off.callback(cog, off), off)
     assert "Paused" in off.text()
     async with harness.db.begin() as session:
         assert (await UnitOfWork(session).guilds.get(guild.id)).paused is True
@@ -220,7 +222,7 @@ async def test_status_reports_state(harness, shield_config):  # noqa: ANN001
     inter = FakeInteraction(bot, guild, guild.members[OWNER_A])
     await type(cog).status.callback(cog, inter)
     text = inter.text()
-    assert "ON" in text and "<@700>" in text
+    assert "On" in text and "<@700>" in text
 
 
 async def test_operator_full_authority_can_run_setup(harness, shield_config):  # noqa: ANN001
@@ -233,7 +235,7 @@ async def test_operator_full_authority_can_run_setup(harness, shield_config):  #
     guild.members[OPERATOR] = operator
     inter = FakeInteraction(bot, guild, operator)
     await type(cog).setup.callback(cog, inter, None, guild.get_channel(guild.id + 101))
-    assert "Protection is ON" in inter.text()
+    assert "Protection is on" in inter.text()
 
 
 async def test_operator_without_full_authority_cannot_run_setup(harness, shield_config):  # noqa: ANN001

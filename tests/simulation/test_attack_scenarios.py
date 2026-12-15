@@ -613,8 +613,10 @@ async def test_t9_attacker_above_the_bot_is_not_falsely_contained(harness, cogs)
     rows = await incidents_for(harness.db, guild.id)
     assert rows and rows[0].severity.value == "critical"
     assert "reach" in rows[0].reason or "above Shield" in rows[0].reason
-    posted = str(guild.get_channel(guild.id + 101).sent[0])
-    assert "couldn't stop" in posted.lower()
+    alert = guild.get_channel(guild.id + 101).sent_full[0]
+    assert "couldn't stop them" in alert["embed"].author.name.lower()
+    assert alert["content"] == f"<@{guild.owner_id}>", "failing to contain pings the owner"
+    assert alert["embed"].colour.value == 0xD93A3A
 
 
 async def test_t9_owner_nuke_alerts_without_sanction(harness, cogs):  # noqa: ANN001
@@ -632,8 +634,10 @@ async def test_t9_owner_nuke_alerts_without_sanction(harness, cogs):  # noqa: AN
     )
     await cogs["admin"].on_guild_channel_delete(target)
     assert guild.members[OWNER_A].removed_roles == []
-    posted = str(guild.get_channel(guild.id + 101).sent[0])
-    assert "owner" in posted.lower()
+    alert = guild.get_channel(guild.id + 101).sent_full[0]
+    assert "server owner activity" in alert["embed"].author.name.lower()
+    assert alert["content"] is None, "the owner's own actions don't ping the owner"
+    assert "never acts on the owner" in alert["embed"].description
 
 
 # ---------------------------------------------------------------------

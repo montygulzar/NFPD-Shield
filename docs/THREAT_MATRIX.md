@@ -1,5 +1,7 @@
 # Threat matrix
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 Legend for **Attribution**: *direct* = the gateway names the actor; *audit* =
 requires `View Audit Log` and is eventually consistent; *none* = no actor
 exists or none is discoverable.

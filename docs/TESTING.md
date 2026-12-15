@@ -1,5 +1,7 @@
 # Testing
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 Three layers, all offline. **No test ever performs a destructive action against
 a real guild**, and the automated suite never talks to Discord at all.
 

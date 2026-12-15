@@ -1,5 +1,7 @@
 # Deployment (Linux VPS, systemd)
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 > Deploying onto the NFPD host next to the other bots? Use
 > [`DOCKER.md`](DOCKER.md) instead — that path attaches to the existing
 > `nfpd-postgres` container and the `nodey-monitoring` network. This document

@@ -1,5 +1,7 @@
 # Security review and deployment checklist
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 ## 1. Security posture summary
 
 | Property | How it is achieved |

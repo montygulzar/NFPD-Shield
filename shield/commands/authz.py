@@ -34,6 +34,7 @@ from shield.constants import TrustScope
 from shield.db.repositories import UnitOfWork
 from shield.observability.correlation import new_correlation_id
 from shield.observability.logging import get_logger
+from shield.ui import notice
 
 log = get_logger("authz")
 
@@ -148,14 +149,13 @@ async def authorize(
         reason = f"authorized as {authority.name.lower()}"
     elif authority is Authority.OPERATOR:
         reason = (
-            "The global bot operator has diagnostics scope only. "
-            "The guild owner must run this command."
+            "Bot operators can't change a server's protection unless "
+            "`OPERATOR_FULL_AUTHORITY` is on. The server owner must run this."
         )
     elif required is Authority.OWNER:
         reason = (
-            "Only the Discord **guild owner** may change Shield's protection state. "
-            "Administrator and Manage Guild deliberately grant no Shield authority, "
-            "because those are exactly the permissions an attacker abuses."
+            "Only the **server owner** can use Shield. Admin permissions don't count: "
+            "an attacker with admin must not be able to switch protection off."
         )
     else:
         reason = (
@@ -228,19 +228,28 @@ def _safe_params(parameters: dict[str, Any] | None) -> dict[str, Any]:
 
 async def deny(interaction: discord.Interaction, result: AuthResult) -> None:
     """Send the standard denial reply."""
-    message = f"**Not authorized.** {result.reason}"
+    embed = notice(f"**Not authorized.** {result.reason}", ok=False)
     if interaction.response.is_done():
-        await interaction.followup.send(message, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
     else:
-        await interaction.response.send_message(message, ephemeral=True)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-async def respond(interaction: discord.Interaction, content: str = "", **kwargs: Any) -> None:
-    """Reply ephemerally whether or not the interaction was deferred."""
+async def respond(
+    interaction: discord.Interaction, content: str = "", *, ok: bool = True, **kwargs: Any
+) -> None:
+    """Reply ephemerally whether or not the interaction was deferred.
+
+    Plain text becomes a clean one-line embed (green, or red with ``ok=False``),
+    so every reply shares the bot's look without each call site building one.
+    """
     kwargs.setdefault("ephemeral", True)
     payload: dict[str, Any] = dict(kwargs)
     if content:
-        payload["content"] = content[:1990]
+        if "embed" in payload or "embeds" in payload:
+            payload["content"] = content[:1990]
+        else:
+            payload["embed"] = notice(content, ok=ok)
     if interaction.response.is_done():
         await interaction.followup.send(**payload)
     else:

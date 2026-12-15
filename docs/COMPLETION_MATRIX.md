@@ -1,5 +1,7 @@
 # Completion matrix
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 Status legend:
 
 - **Implemented** — code is present and complete; no stubs or placeholders.

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import discord
 from discord.ext import commands
 
+from shield import ui
 from shield.audit.correlator import AuditCorrelator
 from shield.backup.snapshot import SnapshotScheduler, SnapshotService
 from shield.config import ShieldConfig
@@ -25,6 +26,7 @@ from shield.health import HealthServer
 from shield.observability.logging import get_logger
 from shield.observability.metrics import METRICS
 from shield.policies.engine import PolicyEngine
+from shield.views import QuarantineButton
 
 log = get_logger("bot")
 
@@ -125,6 +127,8 @@ class ShieldBot(commands.Bot):
             bot=self, service=self.snapshots, db=self.db
         )
         self.health = HealthServer(self)
+        #: command name -> Discord ID, so replies can render clickable </shield setup:id>.
+        self.app_command_ids: dict[str, int] = {}
         self._maintenance_task: asyncio.Task | None = None
         self._maintenance_ticks = 0
         self._bootstrapped = False
@@ -157,17 +161,23 @@ class ShieldBot(commands.Bot):
             await self.load_extension(extension)
             log.info("extension loaded", extra={"extension": extension})
 
+        # Alert buttons rebuild themselves from their custom_id, so an alert posted
+        # before a restart or redeploy still works.
+        self.add_dynamic_items(QuarantineButton)
+
         if self.shield_config.dev_guild_ids:
             for guild_id in self.shield_config.dev_guild_ids:
                 guild = discord.Object(id=guild_id)
                 self.tree.copy_global_to(guild=guild)
                 synced = await self.tree.sync(guild=guild)
+                self.app_command_ids.update({cmd.name: cmd.id for cmd in synced})
                 log.info(
                     "commands synced to dev guild",
                     extra={"guild_id": guild_id, "commands": len(synced)},
                 )
         else:
             synced = await self.tree.sync()
+            self.app_command_ids.update({cmd.name: cmd.id for cmd in synced})
             log.info("global commands synced", extra={"commands": len(synced)})
 
         self.snapshot_scheduler.start()
@@ -204,6 +214,8 @@ class ShieldBot(commands.Bot):
 
     async def on_ready(self) -> None:
         self.health.note_connected()
+        if self.user is not None:
+            ui.set_brand_icon(self.user.display_avatar.url)
         self.selfguard.bind_bot(getattr(self.user, "id", None))
         METRICS.gauge("guilds", len(self.guilds))
         log.info(

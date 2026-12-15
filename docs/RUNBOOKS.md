@@ -1,5 +1,7 @@
 # Operational runbooks
 
+> **Command names:** the surface was simplified. See [COMMANDS.md](COMMANDS.md) for the old → new mapping.
+
 Each runbook is written to be followed under pressure: do the steps in order,
 and prefer the reversible option.
 
